@@ -1,0 +1,1081 @@
+{
+  "name": "ETL Pipeline - Clinician RAG Knowledge Base",
+  "description": "Form upload dokumen klinis (PDF/TXT/MD/CSV) → ekstrak, bersihkan, masking PII, dedup hash → chunk + embed Gemini → MongoDB Atlas Vector Store (clinician_kb_chunks) + registry versi.",
+  "nodes": [
+    {
+      "parameters": {
+        "formTitle": "Kedota Clinician Knowledge Base",
+        "formDescription": "Unggah dokumen klinis internal (SOP, protokol terapi, clinical guideline, red flag) untuk knowledge base RAG terapis. Format: PDF berbasis teks, TXT, MD, atau CSV. Satu dokumen per pengiriman. Judul yang sama dengan dokumen lama akan menggantikan versi lama.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Judul Dokumen",
+              "fieldName": "judul",
+              "placeholder": "contoh: Protokol Terapi Low Back Pain",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Kategori Dokumen",
+              "fieldType": "dropdown",
+              "fieldName": "kategori",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "SOP Klinis"
+                  },
+                  {
+                    "option": "Protokol Terapi"
+                  },
+                  {
+                    "option": "Clinical Guideline"
+                  },
+                  {
+                    "option": "Red Flag & Kontraindikasi"
+                  },
+                  {
+                    "option": "Asesmen & Outcome Measure"
+                  },
+                  {
+                    "option": "Edukasi & Home Program"
+                  }
+                ]
+              },
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Area Klinis",
+              "fieldType": "dropdown",
+              "fieldName": "area_klinis",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "Muskuloskeletal"
+                  },
+                  {
+                    "option": "Neurologi"
+                  },
+                  {
+                    "option": "Pediatri"
+                  },
+                  {
+                    "option": "Geriatri"
+                  },
+                  {
+                    "option": "Sport"
+                  },
+                  {
+                    "option": "Kardiopulmonal"
+                  },
+                  {
+                    "option": "Umum"
+                  }
+                ]
+              },
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Versi Dokumen",
+              "fieldName": "versi",
+              "placeholder": "contoh: 2.1",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Tanggal Berlaku",
+              "fieldType": "date",
+              "fieldName": "tanggal_berlaku",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Sumber / Penyusun",
+              "fieldName": "sumber",
+              "placeholder": "contoh: Tim Klinis Kedota Malang"
+            },
+            {
+              "fieldLabel": "Nama Pengunggah",
+              "fieldName": "pengunggah",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "File Dokumen",
+              "fieldType": "file",
+              "fieldName": "dokumen",
+              "multipleFiles": false,
+              "acceptFileTypes": ".pdf, .txt, .md, .csv",
+              "requiredField": true
+            }
+          ]
+        },
+        "responseMode": "lastNode",
+        "options": {
+          "appendAttribution": false,
+          "buttonLabel": "Proses ke Knowledge Base",
+          "path": "ganti-dengan-path-form"
+        }
+      },
+      "id": "421e3f19-1ea6-4eb5-9543-af7489ade188",
+      "name": "Form Upload Dokumen Klinis",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.6,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "4dc49ae4-eac6-426d-ad79-f24b768020d5"
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first();\nconst j = item.json || {};\nconst bin = item.binary || {};\nconst keys = Object.keys(bin);\nconst pick = function (a, b) { return (j[a] !== undefined && j[a] !== null && j[a] !== '') ? j[a] : j[b]; };\nconst clean = function (v, max) { return String(v === undefined || v === null ? '' : v).replace(/[\\u0000-\\u001f\\u007f]/g, ' ').trim().slice(0, max); };\n\nlet file = keys.length ? bin[keys[0]] : null;\n\n// Fallback: file dikirim sebagai JSON base64 (eksekusi via MCP / API), bukan upload browser\nif (!file) {\n  const raw = pick('dokumen', 'File Dokumen');\n  const fo = Array.isArray(raw) ? raw[0] : raw;\n  if (fo && typeof fo === 'object' && typeof fo.data === 'string' && fo.data.length) {\n    const b64 = fo.data.indexOf('base64,') >= 0 ? fo.data.split('base64,').pop() : fo.data;\n    const name = clean(fo.fileName || fo.filename || 'dokumen.txt', 200);\n    const mime = String(fo.mimeType || fo.mimetype || 'application/octet-stream');\n    file = await this.helpers.prepareBinaryData(Buffer.from(b64, 'base64'), name, mime);\n  }\n}\n\nconst title = clean(pick('judul', 'Judul Dokumen'), 150);\nconst fileName = file ? clean(file.fileName, 200) : '';\nconst ext = fileName.indexOf('.') >= 0 ? fileName.split('.').pop().toLowerCase() : '';\nconst slug = title.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);\n\nreturn [{\n  json: {\n    doc_id: slug ? 'kb-' + slug : '',\n    title: title,\n    category: clean(pick('kategori', 'Kategori Dokumen'), 60),\n    specialty: clean(pick('area_klinis', 'Area Klinis'), 60),\n    version: clean(pick('versi', 'Versi Dokumen'), 20) || '1.0',\n    effective_date: clean(pick('tanggal_berlaku', 'Tanggal Berlaku'), 20),\n    source: clean(pick('sumber', 'Sumber / Penyusun'), 120),\n    uploader: clean(pick('pengunggah', 'Nama Pengunggah'), 80),\n    file_name: fileName,\n    file_ext: ext,\n    has_file: !!file,\n    ingested_at: $now.toUTC().toISO()\n  },\n  binary: file ? { data: file } : {}\n}];"
+      },
+      "id": "33a6bf2c-0d80-4d69-b3f3-d569a2ab5f78",
+      "name": "Normalisasi Input & Metadata",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        272,
+        416
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.file_ext }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "pdf"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "PDF"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.file_ext }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "regex"
+                    },
+                    "rightValue": "^(txt|md)$"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Teks (TXT/MD)"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.file_ext }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "csv"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "CSV"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "Tidak Didukung"
+        }
+      },
+      "id": "ac8688a8-18f0-4bf8-bc52-523f02a08c13",
+      "name": "Cek Tipe File",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        496,
+        384
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "pdf",
+        "options": {
+          "joinPages": true
+        }
+      },
+      "id": "962cb5dd-f7ec-46a1-96d7-2f33deef3126",
+      "name": "Ekstrak Teks PDF",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.2,
+      "position": [
+        720,
+        128
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const meta = $('Normalisasi Input & Metadata').first().json;\nconst items = $input.all();\n\nlet raw = '';\nif (meta.file_ext === 'csv') {\n  raw = items.map(function (it) {\n    const row = it.json || {};\n    return Object.keys(row)\n      .filter(function (k) { return row[k] !== '' && row[k] !== null && row[k] !== undefined && k !== 'error'; })\n      .map(function (k) { return k + ': ' + row[k]; })\n      .join('; ');\n  }).join('\\n');\n} else {\n  const first = items.length ? (items[0].json || {}) : {};\n  raw = String(first.text !== undefined ? first.text : (first.data !== undefined ? first.data : ''));\n}\n\nlet text = raw\n  .replace(/\\r\\n?/g, '\\n')\n  .replace(/[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]/g, ' ')\n  .replace(/([A-Za-z])-\\n([a-z])/g, '$1$2')\n  .replace(/[ \\t\\u00a0]+/g, ' ')\n  .replace(/ *\\n */g, '\\n')\n  .replace(/\\n{3,}/g, '\\n\\n')\n  .trim();\n\n// Masking data pribadi pasien sebelum masuk vector store\nconst pii = { nik: 0, email: 0, telepon: 0, no_rm: 0 };\ntext = text.replace(/\\b\\d{16}\\b/g, function () { pii.nik++; return '[NIK]'; });\ntext = text.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}/g, function () { pii.email++; return '[EMAIL]'; });\ntext = text.replace(/(?:\\+62|\\b62|\\b0)8\\d{1,3}[\\s.-]?\\d{3,4}[\\s.-]?\\d{3,5}\\b/g, function () { pii.telepon++; return '[TELEPON]'; });\ntext = text.replace(/\\b(No\\.?\\s*(?:RM|MR|Rekam\\s+Medis)\\s*[:.]?\\s*)[A-Za-z0-9\\/-]{3,}/gi, function (m, p) { pii.no_rm++; return p + '[NO_RM]'; });\nconst piiTotal = pii.nik + pii.email + pii.telepon + pii.no_rm;\n\n// Hash isi dokumen untuk deduplikasi\nlet contentHash = '';\ntry {\n  contentHash = require('crypto').createHash('sha256').update(text).digest('hex');\n} catch (e) {\n  const cyrb53 = function (str, seed) {\n    let h1 = 0xdeadbeef ^ seed;\n    let h2 = 0x41c6ce57 ^ seed;\n    for (let i = 0; i < str.length; i++) {\n      const ch = str.charCodeAt(i);\n      h1 = Math.imul(h1 ^ ch, 2654435761);\n      h2 = Math.imul(h2 ^ ch, 1597334677);\n    }\n    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);\n    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);\n    return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0');\n  };\n  contentHash = cyrb53(text, 0) + cyrb53(text, 7) + '-' + text.length.toString(16);\n}\n\nconst MIN_CHARS = 200;\nlet reason = '';\nif (!meta.doc_id) reason = 'Judul dokumen kosong atau tidak valid.';\nelse if (text.length < MIN_CHARS) reason = 'Teks yang terbaca hanya ' + text.length + ' karakter. Kemungkinan PDF hasil scan (gambar) atau file kosong, jalankan OCR dulu lalu unggah ulang.';\n\nreturn [{\n  json: Object.assign({}, meta, {\n    text: text,\n    char_count: text.length,\n    word_count: text ? text.split(/\\s+/).length : 0,\n    content_hash: contentHash,\n    pii_masked_total: piiTotal,\n    pii_detail: pii,\n    valid: !reason,\n    reason: reason\n  })\n}];"
+      },
+      "id": "509f4d21-750e-4842-b74a-d127ca8c2722",
+      "name": "Bersihkan, Masking PII & Hash",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        944,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "text",
+        "destinationKey": "text",
+        "options": {}
+      },
+      "id": "0b849f1c-9dcd-4673-82a4-736f35b00fb7",
+      "name": "Ekstrak File Teks",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.2,
+      "position": [
+        720,
+        320
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "options": {
+          "headerRow": true
+        }
+      },
+      "id": "f33b77fd-a689-4596-82e2-10df0d73e304",
+      "name": "Ekstrak Baris CSV",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.2,
+      "position": [
+        720,
+        512
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "completion",
+        "completionTitle": "Format file tidak didukung ⚠️",
+        "completionMessage": "=File \"{{ $json.file_name }}\" tidak bisa diproses. Gunakan PDF berbasis teks, TXT, MD, atau CSV. Untuk file Word, simpan dulu sebagai PDF.",
+        "options": {}
+      },
+      "id": "10c7c9ed-470d-426b-81d5-95c62f9bb937",
+      "name": "Form Selesai: Format Tidak Didukung",
+      "type": "n8n-nodes-base.form",
+      "typeVersion": 2.5,
+      "position": [
+        720,
+        704
+      ],
+      "webhookId": "36307c09-7836-40be-b584-40b69e0bb976"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.valid }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "id": "4da3b889-a73a-4258-b198-fcc6a2169f9e"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "72fca0d3-2a45-484b-9087-213b34a8d712",
+      "name": "Teks Layak Diingest?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        800,
+        224
+      ]
+    },
+    {
+      "parameters": {
+        "collection": "clinician_kb_documents",
+        "options": {
+          "limit": 1
+        },
+        "query": "={ \"content_hash\": {{ JSON.stringify($json.content_hash) }} }"
+      },
+      "id": "014a12c9-8d1b-46f7-9f16-feed4477eabb",
+      "name": "Cek Hash di Registry",
+      "type": "n8n-nodes-base.mongoDb",
+      "typeVersion": 1.5,
+      "position": [
+        1024,
+        128
+      ],
+      "alwaysOutputData": true,
+      "credentials": {
+        "mongoDb": {
+          "id": "ZFlEU8ziQixYJDi9",
+          "name": "State Management"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.content_hash }}",
+              "operator": {
+                "type": "string",
+                "operation": "exists",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "965e26c0-8d6b-4e2f-8111-438f7ebd6fad",
+      "name": "Dokumen Identik Sudah Ada?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1328,
+        336
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "completion",
+        "completionTitle": "Dokumen identik sudah ada ℹ️",
+        "completionMessage": "=Isi file ini sama persis dengan dokumen \"{{ $json.title }}\" (v{{ $json.version }}) yang sudah ada di knowledge base, jadi tidak diproses ulang.",
+        "options": {}
+      },
+      "id": "07253b54-1523-4eec-82b6-1359bed96d2e",
+      "name": "Form Selesai: Duplikat",
+      "type": "n8n-nodes-base.form",
+      "typeVersion": 2.5,
+      "position": [
+        1696,
+        128
+      ],
+      "webhookId": "35c47476-f01f-4b50-9f50-95b181994476"
+    },
+    {
+      "parameters": {
+        "mode": "insert",
+        "mongoCollection": {
+          "__rl": true,
+          "mode": "name",
+          "value": "clinician_kb_chunks"
+        },
+        "vectorIndexName": "clinician_kb_vector_index",
+        "embeddingBatchSize": 50,
+        "options": {
+          "namespace": "clinician"
+        }
+      },
+      "id": "540e3d8b-d50f-4acd-a835-6407f746618b",
+      "name": "Simpan Chunk ke Vector Store",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreMongoDBAtlas",
+      "typeVersion": 1.3,
+      "position": [
+        1584,
+        528
+      ],
+      "credentials": {
+        "mongoDb": {
+          "id": "ZFlEU8ziQixYJDi9",
+          "name": "State Management"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-embedding-2"
+      },
+      "id": "4a1b1f33-a312-4f1f-99ef-49befcbbfb89",
+      "name": "Embeddings Gemini",
+      "type": "@n8n/n8n-nodes-langchain.embeddingsGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        1552,
+        752
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "yXp3DdMvqgQmG7UR",
+          "name": "Google AI Studio"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsonMode": "expressionData",
+        "jsonData": "={{ $('Bersihkan, Masking PII & Hash').first().json.text }}",
+        "textSplittingMode": "custom",
+        "options": {
+          "metadata": {
+            "metadataValues": [
+              {
+                "name": "doc_id",
+                "value": "={{ $('Bersihkan, Masking PII & Hash').first().json.doc_id }}"
+              },
+              {
+                "name": "title",
+                "value": "={{ $('Bersihkan, Masking PII & Hash').first().json.title }}"
+              },
+              {
+                "name": "category",
+                "value": "={{ $('Bersihkan, Masking PII & Hash').first().json.category }}"
+              },
+              {
+                "name": "specialty",
+                "value": "={{ $('Bersihkan, Masking PII & Hash').first().json.specialty }}"
+              },
+              {
+                "name": "version",
+                "value": "={{ $('Bersihkan, Masking PII & Hash').first().json.version }}"
+              },
+              {
+                "name": "effective_date",
+                "value": "={{ $('Bersihkan, Masking PII & Hash').first().json.effective_date }}"
+              },
+              {
+                "name": "source",
+                "value": "={{ $('Bersihkan, Masking PII & Hash').first().json.source }}"
+              },
+              {
+                "name": "file_name",
+                "value": "={{ $('Bersihkan, Masking PII & Hash').first().json.file_name }}"
+              },
+              {
+                "name": "content_hash",
+                "value": "={{ $('Bersihkan, Masking PII & Hash').first().json.content_hash }}"
+              },
+              {
+                "name": "audience",
+                "value": "clinician"
+              },
+              {
+                "name": "ingested_at",
+                "value": "={{ $('Bersihkan, Masking PII & Hash').first().json.ingested_at }}"
+              }
+            ]
+          }
+        }
+      },
+      "id": "8b5eb676-db11-4df9-ba6f-8cb04e3184b7",
+      "name": "Loader + Metadata Klinis",
+      "type": "@n8n/n8n-nodes-langchain.documentDefaultDataLoader",
+      "typeVersion": 1.1,
+      "position": [
+        1680,
+        752
+      ]
+    },
+    {
+      "parameters": {
+        "chunkSize": 1200,
+        "chunkOverlap": 200,
+        "options": {}
+      },
+      "id": "c7be0bea-a464-4521-b80e-4aa1f62bde28",
+      "name": "Chunking (1200/200)",
+      "type": "@n8n/n8n-nodes-langchain.textSplitterRecursiveCharacterTextSplitter",
+      "typeVersion": 1,
+      "position": [
+        1760,
+        960
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "delete",
+        "collection": "clinician_kb_chunks",
+        "query": "={ \"$or\": [ { \"doc_id\": {{ JSON.stringify($('Bersihkan, Masking PII & Hash').first().json.doc_id) }}, \"content_hash\": { \"$ne\": {{ JSON.stringify($('Bersihkan, Masking PII & Hash').first().json.content_hash) }} } }, { \"metadata.doc_id\": {{ JSON.stringify($('Bersihkan, Masking PII & Hash').first().json.doc_id) }}, \"metadata.content_hash\": { \"$ne\": {{ JSON.stringify($('Bersihkan, Masking PII & Hash').first().json.content_hash) }} } } ] }"
+      },
+      "id": "79096f4b-c23b-429f-91ee-39dad1e3461e",
+      "name": "Hapus Chunk Versi Lama",
+      "type": "n8n-nodes-base.mongoDb",
+      "typeVersion": 1.5,
+      "position": [
+        2048,
+        528
+      ],
+      "executeOnce": true,
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "mongoDb": {
+          "id": "ZFlEU8ziQixYJDi9",
+          "name": "State Management"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "r-doc-id",
+              "name": "doc_id",
+              "value": "={{ $('Bersihkan, Masking PII & Hash').first().json.doc_id }}",
+              "type": "string"
+            },
+            {
+              "id": "r-title",
+              "name": "title",
+              "value": "={{ $('Bersihkan, Masking PII & Hash').first().json.title }}",
+              "type": "string"
+            },
+            {
+              "id": "r-category",
+              "name": "category",
+              "value": "={{ $('Bersihkan, Masking PII & Hash').first().json.category }}",
+              "type": "string"
+            },
+            {
+              "id": "r-specialty",
+              "name": "specialty",
+              "value": "={{ $('Bersihkan, Masking PII & Hash').first().json.specialty }}",
+              "type": "string"
+            },
+            {
+              "id": "r-version",
+              "name": "version",
+              "value": "={{ $('Bersihkan, Masking PII & Hash').first().json.version }}",
+              "type": "string"
+            },
+            {
+              "id": "r-effective",
+              "name": "effective_date",
+              "value": "={{ $('Bersihkan, Masking PII & Hash').first().json.effective_date }}",
+              "type": "string"
+            },
+            {
+              "id": "r-source",
+              "name": "source",
+              "value": "={{ $('Bersihkan, Masking PII & Hash').first().json.source }}",
+              "type": "string"
+            },
+            {
+              "id": "r-uploader",
+              "name": "uploader",
+              "value": "={{ $('Bersihkan, Masking PII & Hash').first().json.uploader }}",
+              "type": "string"
+            },
+            {
+              "id": "r-file",
+              "name": "file_name",
+              "value": "={{ $('Bersihkan, Masking PII & Hash').first().json.file_name }}",
+              "type": "string"
+            },
+            {
+              "id": "r-hash",
+              "name": "content_hash",
+              "value": "={{ $('Bersihkan, Masking PII & Hash').first().json.content_hash }}",
+              "type": "string"
+            },
+            {
+              "id": "r-chars",
+              "name": "char_count",
+              "value": "={{ $('Bersihkan, Masking PII & Hash').first().json.char_count }}",
+              "type": "number"
+            },
+            {
+              "id": "r-chunks",
+              "name": "chunk_count",
+              "value": "={{ $('Simpan Chunk ke Vector Store').all().length }}",
+              "type": "number"
+            },
+            {
+              "id": "r-replaced",
+              "name": "replaced_chunks",
+              "value": "={{ $json.deletedCount ?? 0 }}",
+              "type": "number"
+            },
+            {
+              "id": "r-pii",
+              "name": "pii_masked_total",
+              "value": "={{ $('Bersihkan, Masking PII & Hash').first().json.pii_masked_total }}",
+              "type": "number"
+            },
+            {
+              "id": "r-status",
+              "name": "status",
+              "value": "active",
+              "type": "string"
+            },
+            {
+              "id": "r-ingested",
+              "name": "ingested_at",
+              "value": "={{ $('Bersihkan, Masking PII & Hash').first().json.ingested_at }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "8b672e1b-1fbe-41c4-a828-5922c6b7db1a",
+      "name": "Siapkan Data Registry",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2272,
+        528
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "collection": "clinician_kb_documents",
+        "updateKey": "doc_id",
+        "fields": "doc_id,title,category,specialty,version,effective_date,source,uploader,file_name,content_hash,char_count,chunk_count,replaced_chunks,pii_masked_total,status,ingested_at",
+        "upsert": true,
+        "options": {}
+      },
+      "id": "9e3397c0-b986-413e-b6a4-7fd4e6e80aff",
+      "name": "Upsert Registry Dokumen",
+      "type": "n8n-nodes-base.mongoDb",
+      "typeVersion": 1.5,
+      "position": [
+        2496,
+        528
+      ],
+      "credentials": {
+        "mongoDb": {
+          "id": "ZFlEU8ziQixYJDi9",
+          "name": "State Management"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "GANTI_DENGAN_TELEGRAM_CHAT_ID",
+        "text": "=📚 Clinician Knowledge Base diperbarui\n\nDokumen: {{ $('Siapkan Data Registry').first().json.title.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') }} (v{{ $('Siapkan Data Registry').first().json.version }})\nKategori: {{ $('Siapkan Data Registry').first().json.category }} | {{ $('Siapkan Data Registry').first().json.specialty }}\nChunk baru: {{ $('Siapkan Data Registry').first().json.chunk_count }}\nChunk versi lama dihapus: {{ $('Siapkan Data Registry').first().json.replaced_chunks }}\nData pribadi dimasking: {{ $('Siapkan Data Registry').first().json.pii_masked_total }}\nDiunggah oleh: {{ $('Siapkan Data Registry').first().json.uploader.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') }}\nWaktu: {{ $now.setZone('Asia/Jakarta').toFormat('dd MMM yyyy HH:mm') }} WIB",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "5ca966de-6d3a-4b2b-8ad7-e20dad5ca651",
+      "name": "Notif Admin Telegram (KB)",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2720,
+        528
+      ],
+      "webhookId": "02fde786-c039-49ed-9a22-6fcb04e3a249",
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "telegramApi": {
+          "id": "E0I6AljOmr08sZ9T",
+          "name": "Tes Drop Kedota State"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "completion",
+        "completionTitle": "Dokumen berhasil masuk Knowledge Base ✅",
+        "completionMessage": "={{ $('Siapkan Data Registry').first().json.title }} (v{{ $('Siapkan Data Registry').first().json.version }}) dipecah menjadi {{ $('Siapkan Data Registry').first().json.chunk_count }} chunk dan sudah bisa dicari oleh asisten klinisi. Versi lama yang diganti: {{ $('Siapkan Data Registry').first().json.replaced_chunks }} chunk. Data pribadi yang dimasking: {{ $('Siapkan Data Registry').first().json.pii_masked_total }}.",
+        "options": {}
+      },
+      "id": "9e9b7c9a-1b67-493d-98df-0d629e4dd001",
+      "name": "Form Selesai: Berhasil",
+      "type": "n8n-nodes-base.form",
+      "typeVersion": 2.5,
+      "position": [
+        2944,
+        528
+      ],
+      "webhookId": "43af6b3b-675d-4cf8-955e-e3e5f0055e13"
+    },
+    {
+      "parameters": {
+        "operation": "completion",
+        "completionTitle": "Dokumen belum bisa diproses ⚠️",
+        "completionMessage": "={{ $json.reason }}",
+        "options": {}
+      },
+      "id": "ddfd7790-9794-460d-bd5d-d95ca6f9ab6a",
+      "name": "Form Selesai: Teks Tidak Layak",
+      "type": "n8n-nodes-base.form",
+      "typeVersion": 2.5,
+      "position": [
+        1024,
+        320
+      ],
+      "webhookId": "1c888844-3618-4cd8-8bc0-ab39d90385cd"
+    },
+    {
+      "parameters": {
+        "content": "## ETL Pipeline - Clinician RAG Knowledge Base\nKnowledge base INTERNAL untuk terapis/klinisi (SOP, protokol, red flag). Terpisah dari KB pasien (`vector_store_key`) supaya dokumen klinis tidak bocor ke chatbot pasien.\n\n**Setup sekali sebelum dipakai:**\n1. Credential MongoDB `State Management` harus mengarah ke **MongoDB Atlas** (vector search hanya ada di Atlas).\n2. Di Atlas, buat Vector Search Index `clinician_kb_vector_index` pada koleksi `clinician_kb_chunks`:\n```\n{ \"fields\": [\n  { \"type\": \"vector\", \"path\": \"embedding\", \"numDimensions\": 3072, \"similarity\": \"cosine\" },\n  { \"type\": \"filter\", \"path\": \"namespace\" },\n  { \"type\": \"filter\", \"path\": \"category\" },\n  { \"type\": \"filter\", \"path\": \"specialty\" }\n] }\n```\n`numDimensions` wajib sama dengan panjang array `embedding` (cek 1 dokumen setelah upload pertama). Kalau metadata tersimpan di dalam objek `metadata`, ubah path filter jadi `metadata.category`, dst.\n3. Buka form lewat Production URL setelah workflow di-publish.",
+        "height": 520,
+        "width": 520,
+        "color": 4
+      },
+      "id": "0d05967e-6f77-4c6d-845b-d12b1ffa9d72",
+      "name": "Sticky Note fac261d6",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1264,
+        1136
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### Cara pakai di agent klinisi\nPasang node **MongoDB Atlas Vector Store** mode *Retrieve as Tool* dengan koleksi `clinician_kb_chunks`, index `clinician_kb_vector_index`, namespace `clinician`, dan embedding **gemini-embedding-2** yang sama.\n\n**Re-ingest:** unggah ulang dengan judul yang sama untuk mengganti versi lama. Chunk lama baru dihapus SETELAH chunk baru tersimpan.\n\n**Registry:** `clinician_kb_documents` (1 baris per dokumen) untuk audit versi, hash, dan jumlah chunk.",
+        "height": 300,
+        "width": 420,
+        "color": 6
+      },
+      "id": "df6d6feb-5db7-4400-84f0-561a54248f12",
+      "name": "Sticky Note d8ec28c5",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1312,
+        1760
+      ]
+    }
+  ],
+  "connections": {
+    "Form Upload Dokumen Klinis": {
+      "main": [
+        [
+          {
+            "node": "Normalisasi Input & Metadata",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalisasi Input & Metadata": {
+      "main": [
+        [
+          {
+            "node": "Cek Tipe File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cek Tipe File": {
+      "main": [
+        [
+          {
+            "node": "Ekstrak Teks PDF",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ekstrak File Teks",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ekstrak Baris CSV",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Form Selesai: Format Tidak Didukung",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ekstrak Teks PDF": {
+      "main": [
+        [
+          {
+            "node": "Bersihkan, Masking PII & Hash",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Bersihkan, Masking PII & Hash": {
+      "main": [
+        [
+          {
+            "node": "Teks Layak Diingest?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ekstrak File Teks": {
+      "main": [
+        [
+          {
+            "node": "Bersihkan, Masking PII & Hash",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ekstrak Baris CSV": {
+      "main": [
+        [
+          {
+            "node": "Bersihkan, Masking PII & Hash",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Teks Layak Diingest?": {
+      "main": [
+        [
+          {
+            "node": "Cek Hash di Registry",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Form Selesai: Teks Tidak Layak",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cek Hash di Registry": {
+      "main": [
+        [
+          {
+            "node": "Dokumen Identik Sudah Ada?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dokumen Identik Sudah Ada?": {
+      "main": [
+        [
+          {
+            "node": "Form Selesai: Duplikat",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Simpan Chunk ke Vector Store",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Simpan Chunk ke Vector Store": {
+      "main": [
+        [
+          {
+            "node": "Hapus Chunk Versi Lama",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embeddings Gemini": {
+      "ai_embedding": [
+        [
+          {
+            "node": "Simpan Chunk ke Vector Store",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loader + Metadata Klinis": {
+      "ai_document": [
+        [
+          {
+            "node": "Simpan Chunk ke Vector Store",
+            "type": "ai_document",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chunking (1200/200)": {
+      "ai_textSplitter": [
+        [
+          {
+            "node": "Loader + Metadata Klinis",
+            "type": "ai_textSplitter",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hapus Chunk Versi Lama": {
+      "main": [
+        [
+          {
+            "node": "Siapkan Data Registry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Siapkan Data Registry": {
+      "main": [
+        [
+          {
+            "node": "Upsert Registry Dokumen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert Registry Dokumen": {
+      "main": [
+        [
+          {
+            "node": "Notif Admin Telegram (KB)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notif Admin Telegram (KB)": {
+      "main": [
+        [
+          {
+            "node": "Form Selesai: Berhasil",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "nodeGroups": [
+    {
+      "id": "2d0fa6e3-1845-41ea-aa40-803441724f7f",
+      "name": "Extract & Transform",
+      "nodeNames": [
+        "Normalisasi Input & Metadata",
+        "Cek Tipe File",
+        "Ekstrak Teks PDF",
+        "Ekstrak File Teks",
+        "Ekstrak Baris CSV",
+        "Form Selesai: Format Tidak Didukung",
+        "Bersihkan, Masking PII & Hash"
+      ],
+      "description": "Normalisasi metadata form, ekstrak teks per tipe file (PDF/TXT/MD/CSV), bersihkan teks, masking PII pasien, dan hitung hash."
+    },
+    {
+      "id": "903cacff-a55b-4636-9de2-b5e05e25bc94",
+      "name": "Validasi Teks",
+      "nodeNames": [
+        "Teks Layak Diingest?",
+        "Form Selesai: Teks Tidak Layak",
+        "Cek Hash di Registry"
+      ],
+      "description": "Tolak teks kosong atau PDF hasil scan, lalu cari hash isi dokumen di registry."
+    },
+    {
+      "id": "ce637355-5a76-4d7d-bfa7-e2c5f002883c",
+      "name": "Dedup & Load ke Vector Store",
+      "nodeNames": [
+        "Dokumen Identik Sudah Ada?",
+        "Form Selesai: Duplikat",
+        "Simpan Chunk ke Vector Store",
+        "Embeddings Gemini",
+        "Loader + Metadata Klinis",
+        "Chunking (1200/200)",
+        "Hapus Chunk Versi Lama",
+        "Siapkan Data Registry",
+        "Upsert Registry Dokumen",
+        "Notif Admin Telegram (KB)",
+        "Form Selesai: Berhasil"
+      ],
+      "description": "Lewati duplikat, chunk 1200/200, embed Gemini, simpan ke Atlas, hapus chunk versi lama, upsert registry, notif admin."
+    }
+  ],
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": true,
+    "binaryMode": "separate"
+  },
+  "active": false,
+  "tags": []
+}

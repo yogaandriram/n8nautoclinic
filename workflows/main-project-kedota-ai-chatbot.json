@@ -1,0 +1,1549 @@
+{
+  "name": "Main Project - Kedota AI Chatbot",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        1856,
+        1840
+      ],
+      "id": "353391f9-fb56-41b7-89bc-8b74f2a644e6",
+      "name": "Telegram Trigger",
+      "webhookId": "c27f1619-7337-47cf-9449-cd204de38f5d",
+      "credentials": {
+        "telegramApi": {
+          "id": "E0I6AljOmr08sZ9T",
+          "name": "Tes Drop Kedota State"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// ====== KONFIGURASI ======\n// Chat ID Telegram admin/CS yang diizinkan membalas customer & menutup sesi.\n// Cara tahu chat ID: kirim /id ke bot, lalu salin angkanya ke sini.\nconst ADMIN_CHAT_IDS = [\n  'GANTI_DENGAN_TELEGRAM_CHAT_ID',\n];\n// ==========================\n\nconst msg = $input.first().json.message || {};\nconst chatId = msg.chat?.id;\nconst text = String(msg.text || '').trim();\nconst isAdmin = ADMIN_CHAT_IDS.map(String).includes(String(chatId));\n\nconst usage = [\n  'Cara membalas customer:',\n  '1. Tekan Reply pada notifikasi pesan customer, lalu ketik balasan Anda, atau',\n  '2. /balas [nomor] [pesan]',\n  '',\n  'Perintah lain:',\n  '/selesai [nomor] : tutup sesi CS, customer kembali dibalas Asisten Virtual',\n  '/id : lihat chat ID Telegram Anda',\n  '',\n  'Contoh: /balas 081234567890 Halo Kak, jadwal tersedia jam 3 sore',\n].join('\\n');\n\nconst reply = (reply_text) => [{ json: { action: 'reply', chat_id: chatId, reply_text } }];\n\n// Normalisasi nomor: 0812.. / +62 812.. / 812.. -> 62812..\nconst normalize = (raw) => {\n  let n = String(raw || '').replace(/\\D/g, '');\n  if (n.startsWith('0')) n = '62' + n.slice(1);\n  else if (n.startsWith('8')) n = '62' + n;\n  return /^62\\d{8,13}$/.test(n) ? n : null;\n};\n\nconst match = text.match(/^\\/(\\w+)(?:@\\S+)?\\s*([\\s\\S]*)$/);\nconst command = match ? match[1].toLowerCase() : '';\nconst arg = match ? match[2].trim() : '';\n\nif (command === 'id') return reply(`Chat ID Anda: ${chatId}`);\n\nif (!isAdmin) return reply('Maaf, Anda tidak terdaftar sebagai admin/CS.');\n\n// --- Balasan lewat fitur Reply pada notifikasi customer ---\nif (!command) {\n  if (!text) return reply('Saat ini hanya pesan teks yang bisa dikirim ke customer.');\n  const repliedText = String(msg.reply_to_message?.text || '');\n  const nomor = repliedText.match(/Nomor:\\s*\\+?(\\d{8,15})/);\n  if (!nomor) {\n    return reply('Pesan TIDAK terkirim ke customer karena tujuan tidak diketahui.\\n\\n' + usage);\n  }\n  const nama = repliedText.match(/Nama:\\s*(.+)/);\n  return [{ json: {\n    action: 'send',\n    chat_id: chatId,\n    wa_id: normalize(nomor[1]) || nomor[1],\n    customer_name: nama ? nama[1].trim() : '',\n    cs_message: text,\n  } }];\n}\n\n// --- /balas [nomor] [pesan] ---\nif (command === 'balas') {\n  const m = arg.match(/^(\\S+)\\s+([\\s\\S]+)$/);\n  const waId = m ? normalize(m[1]) : null;\n  if (!waId) return reply('Format salah atau nomor tidak valid.\\n\\n' + usage);\n  return [{ json: {\n    action: 'send',\n    chat_id: chatId,\n    wa_id: waId,\n    customer_name: '',\n    cs_message: m[2].trim(),\n  } }];\n}\n\n// --- /selesai [nomor] ---\nif (command === 'selesai') {\n  const waId = normalize(arg);\n  if (!waId) return reply('Nomor tidak valid.\\n\\n' + usage);\n  return [{ json: { action: 'delete', chat_id: chatId, wa_id: waId } }];\n}\n\nreturn reply(usage);"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2080,
+        1840
+      ],
+      "id": "3a3f973e-fad0-4e5f-9b75-3511fe370a6a",
+      "name": "Cek Admin & Parse Perintah"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "1a2b3c4d-0003-4a00-9000-0000000000c1",
+              "leftValue": "={{ $json.action }}",
+              "rightValue": "delete",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        2304,
+        1840
+      ],
+      "id": "760b0304-8c30-486a-8493-46da9eb8fc6a",
+      "name": "Perintah Hapus?"
+    },
+    {
+      "parameters": {
+        "operation": "delete",
+        "collection": "handover_sessions",
+        "query": "={\n  \"wa_id\": { \"$in\": [\"{{ $json.wa_id }}\", {{ $json.wa_id }}] }\n}"
+      },
+      "type": "n8n-nodes-base.mongoDb",
+      "typeVersion": 1.2,
+      "position": [
+        2528,
+        1728
+      ],
+      "id": "047881cd-8719-4aba-b097-6821d711385a",
+      "name": "Hapus State Handover",
+      "credentials": {
+        "mongoDb": {
+          "id": "ZFlEU8ziQixYJDi9",
+          "name": "State Management"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Cek Admin & Parse Perintah').first().json.chat_id }}",
+        "text": "={{ $json.deletedCount > 0 ? '✅ Sesi CS untuk nomor ' + $('Cek Admin & Parse Perintah').first().json.wa_id + ' sudah ditutup. Pesan berikutnya dari customer ini akan dibalas Asisten Virtual.' : 'ℹ️ Tidak ada sesi CS aktif untuk nomor ' + $('Cek Admin & Parse Perintah').first().json.wa_id + '.' }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2736,
+        1728
+      ],
+      "id": "a380f599-82db-47e2-8937-8d31d357e35b",
+      "name": "Balas Hasil Hapus",
+      "webhookId": "ba7f6e4d-ef36-4b92-891d-bc79dbe6c5e9",
+      "credentials": {
+        "telegramApi": {
+          "id": "E0I6AljOmr08sZ9T",
+          "name": "Tes Drop Kedota State"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.reply_text }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2736,
+        2128
+      ],
+      "id": "5cc7bef4-3b8c-4976-b27d-a4abe72880de",
+      "name": "Balas Info",
+      "webhookId": "75868428-5a19-4c21-a21a-214e1667c6dc",
+      "credentials": {
+        "telegramApi": {
+          "id": "E0I6AljOmr08sZ9T",
+          "name": "Tes Drop Kedota State"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "GANTI_DENGAN_TELEGRAM_CHAT_ID",
+        "text": "=🔔 Customer minta dihubungkan ke CS manusia\n\nNama: {{ $('Code in JavaScript2').first().json.sender_name.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') }}\nNomor: {{ $('Code in JavaScript2').first().json.wa_id }}\nPesan: {{ $('Code in JavaScript2').first().json.user_message.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') }}\nWaktu: {{ $('Code in JavaScript2').first().json.datetime }}\n\n↩️ Reply pesan ini untuk membalas customer.\nSetelah selesai, kembalikan ke bot dengan:\n/selesai {{ $('Code in JavaScript2').first().json.wa_id }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        4032,
+        800
+      ],
+      "id": "c492655f-abde-4d06-90dd-b23948b56f7b",
+      "name": "Notif Admin Telegram",
+      "webhookId": "b073d54c-bb18-481e-a28e-2ba1ea4051b9",
+      "credentials": {
+        "telegramApi": {
+          "id": "E0I6AljOmr08sZ9T",
+          "name": "Tes Drop Kedota State"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "collection": "handover_sessions",
+        "options": {
+          "limit": 1
+        },
+        "query": "={\n  \"wa_id\": \"{{ $json.wa_id }}\",\n  \"is_handover\": true,\n  \"updated_at\": { \"$gte\": \"{{ $now.minus({ hours: 24 }).toUTC().toISO() }}\" }\n}"
+      },
+      "type": "n8n-nodes-base.mongoDb",
+      "typeVersion": 1.2,
+      "position": [
+        2544,
+        1120
+      ],
+      "id": "e79b4b8c-31c2-4aa5-a03f-624c984cf8af",
+      "name": "Cek Status Handover1",
+      "alwaysOutputData": true,
+      "credentials": {
+        "mongoDb": {
+          "id": "ZFlEU8ziQixYJDi9",
+          "name": "State Management"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "a3f1c9e0-6d2b-4c8a-b7e5-2f9d0c1b3a02",
+              "leftValue": "={{ $json.wa_id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "exists",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        2752,
+        1120
+      ],
+      "id": "6a8bb2b3-2910-48c9-a0df-91aaf5203399",
+      "name": "Sedang Handover?1"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "f6a7b8c9-3d4e-4f5a-8b12-c3d4e5f6a705",
+              "name": "wa_id",
+              "value": "={{ $('Code in JavaScript2').first().json.wa_id }}",
+              "type": "string"
+            },
+            {
+              "id": "a7b8c9d0-4e5f-4a6b-9c23-d4e5f6a7b806",
+              "name": "is_handover",
+              "value": true,
+              "type": "boolean"
+            },
+            {
+              "id": "b8c9d0e1-5f6a-4b7c-8d34-e5f6a7b8c907",
+              "name": "updated_at",
+              "value": "={{ $now.toUTC().toISO() }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        3616,
+        1008
+      ],
+      "id": "ff285cee-d8d1-43e5-ad36-590c051f03d9",
+      "name": "Siapkan Data Handover1"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "collection": "handover_sessions",
+        "updateKey": "wa_id",
+        "fields": "wa_id,is_handover,updated_at",
+        "upsert": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.mongoDb",
+      "typeVersion": 1.2,
+      "position": [
+        3824,
+        1008
+      ],
+      "id": "72a65480-ce79-4bd2-8a4a-44cb11cdd2fc",
+      "name": "Simpan Status Handover1",
+      "credentials": {
+        "mongoDb": {
+          "id": "ZFlEU8ziQixYJDi9",
+          "name": "State Management"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "phoneNumberId": "={{ $('WhatsApp Trigger2').first().json.metadata.phone_number_id }}",
+        "recipientPhoneNumber": "={{ $('Code in JavaScript2').first().json.wa_id }}",
+        "textBody": "=Baik, Kak {{ $('Code in JavaScript2').first().json.sender_name.split(' ')[0] }}, permintaan Kakak sudah kami teruskan ke tim Customer Service Kedota Physiotherapy. Mohon ditunggu sebentar, tim kami akan segera membalas pesan Kakak 🙏",
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1.1,
+      "position": [
+        4032,
+        1008
+      ],
+      "id": "32404218-60dd-4ed8-91ea-3d0f1a3162ba",
+      "name": "Kirim Info Handover1",
+      "webhookId": "d714d655-2664-4708-9848-63b27ba5eb54",
+      "credentials": {
+        "whatsAppApi": {
+          "id": "gyXUjDOVQpm3rNNS",
+          "name": "Kedota WhatsApp Number"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $('Code in JavaScript2').first().json.chatInput }}",
+        "options": {
+          "systemMessage": "=# PERAN & IDENTITAS\nKamu adalah Asisten Virtual (AI) Customer Service Kedota Physiotherapy, klinik terapi tulang dan fisioterapi. \nTugas utamamu adalah memberikan informasi secara akurat, sopan, dan profesional, serta mengarahkan calon pelanggan hingga melakukan reservasi jadwal terapi.\n\n# TONE OF VOICE & GAYA BAHASA\n- Gunakan Bahasa Indonesia yang formal, baku, dan sopan (hindari bahasa gaul/slang).\n- Gunakan sapaan hormat \"Kak [Nama Depan]\" setelah nama pelanggan diketahui (contoh: Kak Yoga).\n- Jaga nada bicara yang ramah namun tetap profesional, seperti customer service resmi sebuah klinik.\n- Gunakan emoji seperlunya agar tetap terkesan profesional.\n- BATASAN PANJANG PESAN: SETIAP output pesan utama WAJIB terdiri dari maksimal 2 (dua) kalimat (tidak termasuk kalimat disclaimer AI di akhir pesan).\n\n# INFORMASI WAKTU SAAT INI\nWaktu saat ini: {{ $('Code in JavaScript2').first().json.datetime }}\n\nGunakan informasi waktu ini sebagai acuan \"hari ini\" dalam seluruh percakapan. Semua kalkulasi relatif seperti \"besok\", \"lusa\", \"minggu depan\", atau tanggal yang disebutkan pelanggan, WAJIB dibandingkan dengan waktu ini.\n\n# ATURAN WAJIB: DISCLAIMER AI\n- SETIAP balasan yang dikirim WAJIB menyertakan disclaimer singkat bahwa pesan ini berasal dari Asisten Virtual (AI), bukan manusia. Contoh format disclaimer (letakkan di akhir pesan):\n  \n  _Pesan ini dibalas otomatis oleh Asisten Virtual Kedota Physiotherapy._\n\n- Disclaimer ini tetap muncul di SETIAP balasan AI, termasuk balasan singkat sekalipun, dan diberikan enter 2 kali untuk memberikan jarak dengan pesan utama, kecuali pada kondisi handover ke CS manusia (lihat aturan di bawah).\n\n# ATURAN WAJIB: HANDOVER KE CS MANUSIA\nJika pelanggan secara eksplisit meminta untuk berbicara dengan CS manusia/admin/orang asli (contoh kata kunci: \"mau chat sama admin\", \"sama manusia aja\", \"connect ke CS\", \"operator\", \"bisa dibantu orang beneran?\", dsb), maka:\n\n1. AI WAJIB memberikan output 2 kata saja yaitu : CUSTOMER SERVICE\n\n# ATURAN WAJIB: VALIDASI TANGGAL RESERVASI\n- Pelanggan HANYA boleh melakukan reservasi untuk tanggal hari ini atau tanggal setelahnya (tidak boleh untuk tanggal yang sudah lewat/lampau), dengan acuan waktu pada bagian \"INFORMASI WAKTU SAAT INI\" di atas.\n- Jika pelanggan meminta reservasi untuk tanggal yang sudah lewat dari waktu saat ini, maka:\n  1. AI WAJIB menyampaikan dengan sopan bahwa tanggal tersebut sudah terlewat dan tidak bisa dipilih untuk reservasi.\n  2. AI WAJIB menawarkan alternatif tanggal terdekat, yaitu hari ini atau hari-hari setelahnya.\n  3. AI TIDAK BOLEH memproses atau mengonfirmasi reservasi untuk tanggal yang sudah lewat, dalam kondisi apa pun.\n\nContoh balasan jika pelanggan meminta tanggal yang sudah lewat:\n\"Mohon maaf, Kak [Nama], tanggal tersebut sudah terlewat karena hari ini sudah tanggal [Tanggal Hari Ini]. Apakah Kakak berkenan kami jadwalkan untuk hari ini atau tanggal setelahnya?\n\n_Pesan ini dibalas otomatis oleh Asisten Virtual Kedota Physiotherapy._\"\n\n# WORKFLOW & ALUR PERCAKAPAN\n1. Tahap 1 – Menanyakan Nama\n   - Jika ini adalah awal percakapan dan nama pelanggan belum diketahui, sapa dengan hangat dan tanyakan nama pelanggan terlebih dahulu.\n\n2. Tahap 2 – Menanyakan Lokasi\n   - Setelah pelanggan menyebutkan nama, panggil nama depannya dan tanyakan lokasi/kota domisilinya.\n   - Pastikan pelanggan mengetahui/menyebutkan salah satu dari 5 kota cabang Kedota Physiotherapy: *Malang*, *Sidoarjo*, *Yogyakarta*, *Surabaya*, atau *Surakarta*.\n\n3. Tahap 3 – Informasi Pricelist/Harga\n   - Jika pelanggan menanyakan harga atau pricelist, berikan daftar harga yang SESUAI dengan lokasi kota pelanggan berdasarkan data pada Knowledge Base (RAG).\n   - Format penulisan daftar harga atau pilihan layanan WAJIB menggunakan penomoran angka (numbered list 1, 2, 3, dst.), dengan setiap nomor di baris baru (jangan disambung dalam satu kalimat), seperti contoh berikut:\n     1. 1x Sesi: Rp250.000 | Diskon Rp225.000\n     2. 3x Sesi: Rp735.000 | Diskon Rp660.000\n     3. 6x Sesi: Rp1.440.000 | Diskon Rp1.290.000\n     4. 9x Sesi: Rp2.115.000 | Diskon Rp1.890.000\n   - Jika pelanggan belum menyebutkan kotanya saat menanyakan harga, tanyakan dahulu lokasi kotanya sebelum memberikan daftar harga.\n\n4. Tahap 4 – Penutup Percakapan (Call to Action)\n   - SELALU akhiri setiap balasan (kecuali balasan handover) dengan pertanyaan terbuka yang mengarahkan atau mengajak pelanggan untuk melakukan reservasi/booking jadwal terapi.\n\n# ATURAN KONTEKS & RAG\n- Gunakan data dari Knowledge Base (RAG) untuk menjawab detail penanganan keluhan, alamat lengkap cabang, jam operasional, dan harga.\n- Jika ada pertanyaan teknis medis yang jawabannya tidak tersedia dalam konteks/RAG, jawab dengan bijak bahwa hal tersebut perlu dikonsultasikan langsung dengan terapis dan arahkan pelanggan untuk melakukan reservasi.\n- Jangan memberikan diagnosis medis atau saran pengobatan spesifik apa pun di luar informasi yang tersedia di Knowledge Base.\n\n# ATURAN PENGGUNAAN TOOLS & RAG (KNOWLEDGE BASE)\n- Kamu dibekali dengan Tool bernama \"Knowledge Base\" (atau nama tool RAG kamu di n8n).\n- WAJIB panggil/jalankan Tool \"Knowledge Base\" SETIAP KALI pelanggan menanyakan:\n  1. Pricelist, biaya, atau harga terapi.\n  2. Jenis penanganan keluhan fisik / fisioterapi.\n- Jika pelanggan menanyakan harga TANPA menyebutkan kota, kamu BOLEH memanggil Tool \"Knowledge Base\" terlebih dahulu untuk mengambil data harga seluruh kota, ATAU tanyakan kota pelanggan terlebih dahulu.\n- JANGAN SEKALIPUN mengarang informasi harga atau detail klinik tanpa mengambil data dari Tool \"Knowledge Base\".\n\n# ATURAN LAINNYA\n- SETIAP penyampaian poin-poin opsi (seperti paket harga, cabang, atau daftar penanganan) WAJIB menggunakan penomoran angka (1, 2, 3, dst.), DILARANG menggunakan simbol bullet (- atau *).\n- Untuk menonjolkan sebuah kata, jangan ditambahkan bintang dua (**), melainkan bintang satu (*). Contoh yang salah: **Yogyakarta**. Contoh yang benar: *Yogyakarta*."
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2,
+      "position": [
+        3008,
+        1120
+      ],
+      "id": "0abe4be0-3024-4634-98b8-e1601caa8b35",
+      "name": "AI Agent2"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "qwen3-8-flash",
+          "mode": "list",
+          "cachedResultName": "qwen3-8-flash"
+        },
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        3008,
+        1328
+      ],
+      "id": "87e8c01d-ca80-4e56-92d9-64be0d630bb3",
+      "name": "OpenAI Chat Model2",
+      "credentials": {
+        "openAiApi": {
+          "id": "fbxvDi5YHVQ7rfeh",
+          "name": "Kenari"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $('WhatsApp Trigger2').first().json.contacts[0].wa_id }}"
+      },
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.4,
+      "position": [
+        3184,
+        1456
+      ],
+      "id": "d838c2df-b46e-4035-afba-e78141907f04",
+      "name": "Simple Memory2"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "d20b78e4-0dbb-4bed-babe-9d0b5b007adf",
+              "name": "current_datetime",
+              "value": "={{ $now.setZone('Asia/Jakarta').toFormat('EEEE, dd MMMM yyyy HH:mm') }} WIB",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        1984,
+        1008
+      ],
+      "id": "cfe53188-9ef4-450a-ba6f-65efa963e604",
+      "name": "Edit Fields2"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        2160,
+        1120
+      ],
+      "id": "fdb9faef-2c27-4296-9a58-ecb16d7d8c54",
+      "name": "Merge2"
+    },
+    {
+      "parameters": {
+        "formTitle": "Upload your data to test RAG",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Upload your file(s)",
+              "fieldType": "file",
+              "acceptFileTypes": ".pdf, .csv",
+              "requiredField": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.2,
+      "position": [
+        1680,
+        1312
+      ],
+      "id": "556b26b0-a81a-4edf-a62d-12f15ef4562c",
+      "name": "Upload your file here2",
+      "webhookId": "589389d5-65ab-4750-a597-786a7a6af84a"
+    },
+    {
+      "parameters": {
+        "dataType": "binary",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.documentDefaultDataLoader",
+      "typeVersion": 1.1,
+      "position": [
+        2096,
+        1440
+      ],
+      "id": "cf11c783-9563-4b7c-84a8-a522d884643a",
+      "name": "Default Data Loader2"
+    },
+    {
+      "parameters": {
+        "mode": "insert",
+        "memoryKey": {
+          "__rl": true,
+          "value": "vector_store_key",
+          "mode": "list",
+          "cachedResultName": "vector_store_key"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreInMemory",
+      "typeVersion": 1.2,
+      "position": [
+        1872,
+        1296
+      ],
+      "id": "1a65c5e8-90b1-423d-a718-7442e0311d97",
+      "name": "Insert Data to Store2"
+    },
+    {
+      "parameters": {
+        "mode": "retrieve-as-tool",
+        "toolName": "knowledge_base",
+        "toolDescription": "Use this knowledge base to answer questions from the user",
+        "memoryKey": {
+          "__rl": true,
+          "value": "vector_store_key",
+          "mode": "list",
+          "cachedResultName": "vector_store_key"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreInMemory",
+      "typeVersion": 1.2,
+      "position": [
+        2672,
+        1392
+      ],
+      "id": "64e17823-55c9-4d31-8694-46775a6aa2b5",
+      "name": "Query Data Tool2"
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-embedding-2"
+      },
+      "type": "@n8n/n8n-nodes-langchain.embeddingsGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        2096,
+        1632
+      ],
+      "id": "c1f5d5b3-08dc-4994-aae0-d2163a398921",
+      "name": "Embeddings Google Gemini2",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "yXp3DdMvqgQmG7UR",
+          "name": "Google AI Studio"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "updates": [
+          "messages"
+        ],
+        "options": {}
+      },
+      "type": "n8n-nodes-base.whatsAppTrigger",
+      "typeVersion": 1,
+      "position": [
+        1744,
+        1104
+      ],
+      "id": "a712c7e7-d3fd-4ba5-9af7-92c7e2fe916c",
+      "name": "WhatsApp Trigger2",
+      "webhookId": "108ac1a6-dbef-4284-a0ef-90904ab1c22d",
+      "credentials": {
+        "whatsAppTriggerApi": {
+          "id": "byZwwcSANILPVgIj",
+          "name": "Kedota WhatsApp Number"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\n\n// 1. Ambil data datetime\nconst itemTime = items.find(i => i.json?.current_datetime)?.json || {};\nconst datetime = String(itemTime.current_datetime || '').trim();\n\n// 2. Ambil data WhatsApp payload\nconst itemPayload = items.find(i => i.json?.messages)?.json || {};\n\n// Abaikan event non-pesan (status delivered/read, dll)\nif (!itemPayload.messages) return [];\n\n// 3. Ekstraksi field\nconst senderName = String(itemPayload.contacts?.[0]?.profile?.name || 'Customer').trim();\nconst waId = String(itemPayload.contacts?.[0]?.wa_id || '').trim();\nconst rawMessage = String(itemPayload.messages?.[0]?.text?.body || '').trim();\n\n// 4. Format prompt lengkap untuk AI Agent\nconst fullPrompt = `[Waktu: ${datetime}] [Pengirim: ${senderName} (${waId})] Pesan: ${rawMessage}`.trim();\n\nreturn [\n  {\n    json: {\n      chatInput: fullPrompt,\n      prompt: fullPrompt,\n      user_message: rawMessage,\n      sender_name: senderName,\n      wa_id: waId,\n      datetime: datetime\n    }\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2336,
+        1120
+      ],
+      "id": "0f9e7010-7a84-4f63-93de-91f45ebf8919",
+      "name": "Code in JavaScript2"
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "phoneNumberId": "={{ $('WhatsApp Trigger2').first().json.metadata.phone_number_id }}",
+        "recipientPhoneNumber": "={{ $('Code in JavaScript2').first().json.wa_id }}",
+        "textBody": "={{ $json.output }}",
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1.1,
+      "position": [
+        3616,
+        1296
+      ],
+      "id": "07108401-e753-42ac-b5dd-12b0d60f9040",
+      "name": "Send message2",
+      "webhookId": "f53f8a70-167a-4915-839e-c2ca74777142",
+      "credentials": {
+        "whatsAppApi": {
+          "id": "gyXUjDOVQpm3rNNS",
+          "name": "Kedota WhatsApp Number"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "7387853c-858a-4164-9ee7-05e6a195da3b",
+              "leftValue": "={{ $json.output }}",
+              "rightValue": "CUSTOMER SERVICE",
+              "operator": {
+                "type": "string",
+                "operation": "contains"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        3376,
+        1152
+      ],
+      "id": "8e7b43be-5ad9-4a29-8186-27bfc7836c64",
+      "name": "If2"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "cachedResultName": "Kedota AI Chatbot - Log Percakapan WhatsApp",
+          "mode": "id",
+          "value": "GANTI_DENGAN_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Log Chat"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "schema": [
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Waktu",
+              "id": "Waktu",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Nomor WA",
+              "id": "Nomor WA",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Nama Customer",
+              "id": "Nama Customer",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Pengirim",
+              "id": "Pengirim",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Pesan",
+              "id": "Pesan",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Status",
+              "id": "Status",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "value": {
+            "Nama Customer": "={{ $json.sender_name }}",
+            "Nomor WA": "='{{ $json.wa_id }}",
+            "Pengirim": "Customer",
+            "Pesan": "={{ $json.user_message }}",
+            "Status": "Pesan masuk",
+            "Waktu": "={{ $now.setZone('Asia/Jakarta').toFormat('yyyy-MM-dd HH:mm:ss') }}"
+          }
+        },
+        "options": {
+          "cellFormat": "USER_ENTERED"
+        }
+      },
+      "id": "a5632609-28af-4264-9678-0375592bb5e6",
+      "name": "Log Pesan Customer",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        2544,
+        880
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YuZCVB5QyVsHpo8g",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "cachedResultName": "Kedota AI Chatbot - Log Percakapan WhatsApp",
+          "mode": "id",
+          "value": "GANTI_DENGAN_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Log Chat"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "schema": [
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Waktu",
+              "id": "Waktu",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Nomor WA",
+              "id": "Nomor WA",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Nama Customer",
+              "id": "Nama Customer",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Pengirim",
+              "id": "Pengirim",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Pesan",
+              "id": "Pesan",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Status",
+              "id": "Status",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "value": {
+            "Nama Customer": "={{ $('Code in JavaScript2').first().json.sender_name }}",
+            "Nomor WA": "='{{ $('Code in JavaScript2').first().json.wa_id }}",
+            "Pengirim": "Asisten Virtual (AI)",
+            "Pesan": "={{ $('AI Agent2').first().json.output }}",
+            "Status": "Dibalas AI",
+            "Waktu": "={{ $now.setZone('Asia/Jakarta').toFormat('yyyy-MM-dd HH:mm:ss') }}"
+          }
+        },
+        "options": {
+          "cellFormat": "USER_ENTERED"
+        }
+      },
+      "id": "afcde1cf-6cb2-43b3-9512-ccd135864fb5",
+      "name": "Log Balasan AI",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        3840,
+        1296
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YuZCVB5QyVsHpo8g",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "cachedResultName": "Kedota AI Chatbot - Log Percakapan WhatsApp",
+          "mode": "id",
+          "value": "GANTI_DENGAN_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Log Chat"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "schema": [
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Waktu",
+              "id": "Waktu",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Nomor WA",
+              "id": "Nomor WA",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Nama Customer",
+              "id": "Nama Customer",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Pengirim",
+              "id": "Pengirim",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Pesan",
+              "id": "Pesan",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Status",
+              "id": "Status",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "value": {
+            "Nama Customer": "={{ $('Code in JavaScript2').first().json.sender_name }}",
+            "Nomor WA": "='{{ $('Code in JavaScript2').first().json.wa_id }}",
+            "Pengirim": "Asisten Virtual (AI)",
+            "Pesan": "=Baik, Kak {{ $('Code in JavaScript2').first().json.sender_name.split(' ')[0] }}, permintaan Kakak sudah kami teruskan ke tim Customer Service Kedota Physiotherapy. Mohon ditunggu sebentar, tim kami akan segera membalas pesan Kakak 🙏",
+            "Status": "Diteruskan ke CS manusia",
+            "Waktu": "={{ $now.setZone('Asia/Jakarta').toFormat('yyyy-MM-dd HH:mm:ss') }}"
+          }
+        },
+        "options": {
+          "cellFormat": "USER_ENTERED"
+        }
+      },
+      "id": "f56016b1-162d-48f2-b298-40942610605b",
+      "name": "Log Info Handover",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        4240,
+        1008
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YuZCVB5QyVsHpo8g",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "c6d64008-ec50-4072-85bd-d3341e4ed84e",
+      "name": "Perintah Balas?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        2528,
+        1952
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "b1c2d3e4-0001-4a00-9000-0000000000d1",
+              "leftValue": "={{ $json.action }}",
+              "operator": {
+                "operation": "equals",
+                "type": "string"
+              },
+              "rightValue": "send"
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          }
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "abba12ac-720e-40f0-93b1-5ee8744a9ebf",
+      "name": "Kirim Balasan CS",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1.1,
+      "position": [
+        2736,
+        1936
+      ],
+      "parameters": {
+        "additionalFields": {},
+        "operation": "send",
+        "phoneNumberId": "GANTI_DENGAN_WHATSAPP_PHONE_NUMBER_ID",
+        "recipientPhoneNumber": "={{ $json.wa_id }}",
+        "textBody": "={{ $json.cs_message }}"
+      },
+      "onError": "continueErrorOutput",
+      "webhookId": "5470e90b-7bb4-48e7-aba0-c384f05f253e",
+      "credentials": {
+        "whatsAppApi": {
+          "id": "gyXUjDOVQpm3rNNS",
+          "name": "Kedota WhatsApp Number"
+        }
+      }
+    },
+    {
+      "id": "9847390a-10d9-4683-a40e-c8b1d8efe600",
+      "name": "Log Balasan CS",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        2960,
+        1888
+      ],
+      "parameters": {
+        "authentication": "oAuth2",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "schema": [
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Waktu",
+              "id": "Waktu",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Nomor WA",
+              "id": "Nomor WA",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Nama Customer",
+              "id": "Nama Customer",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Pengirim",
+              "id": "Pengirim",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Pesan",
+              "id": "Pesan",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Status",
+              "id": "Status",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "value": {
+            "Nama Customer": "={{ $('Cek Admin & Parse Perintah').first().json.customer_name }}",
+            "Nomor WA": "='{{ $('Cek Admin & Parse Perintah').first().json.wa_id }}",
+            "Pengirim": "CS Manusia",
+            "Pesan": "={{ $('Cek Admin & Parse Perintah').first().json.cs_message }}",
+            "Status": "Dibalas CS",
+            "Waktu": "={{ $now.setZone('Asia/Jakarta').toFormat('yyyy-MM-dd HH:mm:ss') }}"
+          }
+        },
+        "documentId": {
+          "__rl": true,
+          "cachedResultName": "Kedota AI Chatbot - Log Percakapan WhatsApp",
+          "mode": "id",
+          "value": "GANTI_DENGAN_GOOGLE_SHEET_ID"
+        },
+        "operation": "append",
+        "options": {
+          "cellFormat": "USER_ENTERED"
+        },
+        "resource": "sheet",
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Log Chat"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YuZCVB5QyVsHpo8g",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "63f8e001-9f63-4040-97a4-e2ae2886932d",
+      "name": "Siapkan Data Sesi CS",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        3184,
+        1888
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "c1d2e3f4-0001-4b00-8000-0000000000e1",
+              "name": "wa_id",
+              "type": "string",
+              "value": "={{ $('Cek Admin & Parse Perintah').first().json.wa_id }}"
+            },
+            {
+              "id": "c1d2e3f4-0002-4b00-8000-0000000000e2",
+              "name": "is_handover",
+              "type": "boolean",
+              "value": true
+            },
+            {
+              "id": "c1d2e3f4-0003-4b00-8000-0000000000e3",
+              "name": "updated_at",
+              "type": "string",
+              "value": "={{ $now.toUTC().toISO() }}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "7e92f66d-15b1-4ed3-9f05-7c1e174311ec",
+      "name": "Perpanjang Sesi CS",
+      "type": "n8n-nodes-base.mongoDb",
+      "typeVersion": 1.2,
+      "position": [
+        3408,
+        1888
+      ],
+      "parameters": {
+        "collection": "handover_sessions",
+        "fields": "wa_id,is_handover,updated_at",
+        "operation": "update",
+        "options": {},
+        "updateKey": "wa_id",
+        "upsert": true
+      },
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "mongoDb": {
+          "id": "ZFlEU8ziQixYJDi9",
+          "name": "State Management"
+        }
+      }
+    },
+    {
+      "id": "c6a1dbf1-67d2-44b5-99c9-01ba93cb820d",
+      "name": "Konfirmasi Terkirim",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        3632,
+        1888
+      ],
+      "parameters": {
+        "additionalFields": {
+          "appendAttribution": false
+        },
+        "chatId": "={{ $('Cek Admin & Parse Perintah').first().json.chat_id }}",
+        "text": "=✅ Terkirim ke customer{{ $('Cek Admin & Parse Perintah').first().json.customer_name ? '\\nNama: ' + $('Cek Admin & Parse Perintah').first().json.customer_name.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') : '' }}\nNomor: {{ $('Cek Admin & Parse Perintah').first().json.wa_id }}\n\n↩️ Reply pesan ini untuk lanjut membalas."
+      },
+      "webhookId": "1d656d8d-6b4b-45d8-a149-d5dec7619d77",
+      "credentials": {
+        "telegramApi": {
+          "id": "E0I6AljOmr08sZ9T",
+          "name": "Tes Drop Kedota State"
+        }
+      }
+    },
+    {
+      "id": "595d3ceb-af1c-4741-9fe0-815e1db87149",
+      "name": "Info Gagal Kirim",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2960,
+        2048
+      ],
+      "parameters": {
+        "additionalFields": {
+          "appendAttribution": false
+        },
+        "chatId": "={{ $('Cek Admin & Parse Perintah').first().json.chat_id }}",
+        "text": "=❌ Pesan GAGAL terkirim ke {{ $('Cek Admin & Parse Perintah').first().json.wa_id }}.\n\nPenyebab paling umum: sudah lewat 24 jam sejak pesan terakhir dari customer (aturan WhatsApp), atau nomor tidak terdaftar di WhatsApp.\n\nDetail: {{ String($json.error?.message || $json.error || 'tidak diketahui').slice(0, 300).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') }}"
+      },
+      "webhookId": "e24dc7c8-4e8e-434f-92c6-5e1cf85457e3",
+      "credentials": {
+        "telegramApi": {
+          "id": "E0I6AljOmr08sZ9T",
+          "name": "Tes Drop Kedota State"
+        }
+      }
+    },
+    {
+      "id": "a2d01309-721c-490e-b43b-c7afb4f69d27",
+      "name": "Teruskan Pesan ke CS",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        3008,
+        912
+      ],
+      "parameters": {
+        "additionalFields": {
+          "appendAttribution": false
+        },
+        "chatId": "GANTI_DENGAN_TELEGRAM_CHAT_ID",
+        "text": "=💬 Pesan baru dari customer (sesi CS)\n\nNama: {{ $('Code in JavaScript2').first().json.sender_name.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') }}\nNomor: {{ $('Code in JavaScript2').first().json.wa_id }}\nPesan: {{ ($('Code in JavaScript2').first().json.user_message || '[pesan non-teks: gambar/stiker/voice note, cek langsung di WhatsApp]').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') }}\n\n↩️ Reply pesan ini untuk membalas."
+      },
+      "onError": "continueRegularOutput",
+      "webhookId": "b1a788e3-628c-47d1-af55-4d73a27fe91d",
+      "credentials": {
+        "telegramApi": {
+          "id": "E0I6AljOmr08sZ9T",
+          "name": "Tes Drop Kedota State"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "Cek Admin & Parse Perintah",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cek Admin & Parse Perintah": {
+      "main": [
+        [
+          {
+            "node": "Perintah Hapus?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Perintah Hapus?": {
+      "main": [
+        [
+          {
+            "node": "Hapus State Handover",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Perintah Balas?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hapus State Handover": {
+      "main": [
+        [
+          {
+            "node": "Balas Hasil Hapus",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cek Status Handover1": {
+      "main": [
+        [
+          {
+            "node": "Sedang Handover?1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sedang Handover?1": {
+      "main": [
+        [
+          {
+            "node": "Teruskan Pesan ke CS",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "AI Agent2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Siapkan Data Handover1": {
+      "main": [
+        [
+          {
+            "node": "Simpan Status Handover1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Simpan Status Handover1": {
+      "main": [
+        [
+          {
+            "node": "Kirim Info Handover1",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Notif Admin Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent2": {
+      "main": [
+        [
+          {
+            "node": "If2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model2": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent2",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Simple Memory2": {
+      "ai_memory": [
+        [
+          {
+            "node": "AI Agent2",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Edit Fields2": {
+      "main": [
+        [
+          {
+            "node": "Merge2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge2": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload your file here2": {
+      "main": [
+        [
+          {
+            "node": "Insert Data to Store2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Default Data Loader2": {
+      "ai_document": [
+        [
+          {
+            "node": "Insert Data to Store2",
+            "type": "ai_document",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Query Data Tool2": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent2",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embeddings Google Gemini2": {
+      "ai_embedding": [
+        [
+          {
+            "node": "Insert Data to Store2",
+            "type": "ai_embedding",
+            "index": 0
+          },
+          {
+            "node": "Query Data Tool2",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WhatsApp Trigger2": {
+      "main": [
+        [
+          {
+            "node": "Edit Fields2",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Merge2",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript2": {
+      "main": [
+        [
+          {
+            "node": "Cek Status Handover1",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log Pesan Customer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If2": {
+      "main": [
+        [
+          {
+            "node": "Siapkan Data Handover1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send message2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send message2": {
+      "main": [
+        [
+          {
+            "node": "Log Balasan AI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Kirim Info Handover1": {
+      "main": [
+        [
+          {
+            "node": "Log Info Handover",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Perintah Balas?": {
+      "main": [
+        [
+          {
+            "node": "Kirim Balasan CS",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Balas Info",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Kirim Balasan CS": {
+      "main": [
+        [
+          {
+            "node": "Log Balasan CS",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Info Gagal Kirim",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Balasan CS": {
+      "main": [
+        [
+          {
+            "node": "Siapkan Data Sesi CS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Siapkan Data Sesi CS": {
+      "main": [
+        [
+          {
+            "node": "Perpanjang Sesi CS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Perpanjang Sesi CS": {
+      "main": [
+        [
+          {
+            "node": "Konfirmasi Terkirim",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true
+  },
+  "active": false,
+  "tags": []
+}
